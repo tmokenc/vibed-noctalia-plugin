@@ -61,7 +61,7 @@ Item {
 
   function buildDetailCommand(anilistId) {
     var code = [
-      "import json, sys, urllib.parse, urllib.request",
+      "import json, subprocess, sys, urllib.parse, urllib.request",
       "anilist_id = sys.argv[1]",
       "user_agent = sys.argv[2]",
       "api_base = sys.argv[3].rstrip('/')",
@@ -82,10 +82,9 @@ Item {
       "    ani_query = json.dumps({",
       "      'query': 'query ($id: Int) { Media(id: $id, type: ANIME) { characters(page: 1, perPage: 25) { edges { role node { id name { full native } image { large medium } siteUrl } voiceActors { id name { full native } image { large medium } siteUrl primaryOccupations } } } } }',",
       "      'variables': {'id': int(anilist_id)}",
-      "    }).encode('utf-8')",
-      "    ani_req = urllib.request.Request('https://graphql.anilist.co', data=ani_query, headers=headers)",
-      "    with urllib.request.urlopen(ani_req, timeout=30) as response:",
-      "        anilist_data = json.loads(response.read().decode('utf-8'))",
+      "    })",
+      "    ani_cmd = ['curl', '-L', '--fail', '--silent', '--show-error', '-A', user_agent, '-H', 'Accept: application/json', '-H', 'Content-Type: application/json', '--data-binary', ani_query, 'https://graphql.anilist.co']",
+      "    anilist_data = json.loads(subprocess.check_output(ani_cmd, timeout=30).decode('utf-8'))",
       "    characters = (((anilist_data or {}).get('data') or {}).get('Media') or {}).get('characters') or {}",
       "except Exception:",
       "    characters = {}",

@@ -38,6 +38,7 @@ Item {
   property int animeRightTab: 0
 
   readonly property string cacheDir: mainInstance?.cacheDir || (typeof Settings !== "undefined" && Settings.cacheDir ? Settings.cacheDir + "plugins/anime-corner/" : "")
+  readonly property string animeThemesStateCachePath: cacheDir ? cacheDir + "animethemes-state.json" : ""
   readonly property string mpvSocketPath: cacheDir ? cacheDir + "animethemes-mpv.sock" : "/tmp/anime-corner-animethemes-mpv.sock"
   property var selectedAnime: null
   readonly property var selectedAnimeThemesModel: (selectedAnime && Array.isArray(selectedAnime.animethemes)) ? selectedAnime.animethemes : []
@@ -377,10 +378,8 @@ Item {
     selectedAnime = findAnimeById(selectedAnimeId, list) || findAnimeById(selectedAnimeId, animeResults);
   }
 
-  function syncState() {
-    if (_syncingState || !mainInstance)
-      return;
-    mainInstance.animeThemesState = {
+  function serializeState() {
+    return {
       "searchText": searchText,
       "lastSubmittedSearchText": lastSubmittedSearchText,
       "results": animeResults,
@@ -395,11 +394,19 @@ Item {
       "statusMessage": statusMessage,
       "playerStatusMessage": playerStatusMessage,
       "lastPlayedThemeId": lastPlayedThemeId,
+      "animeListScrollY": animeListScrollY,
       "animeRightTab": animeRightTab
     };
+  }
+
+  function syncState() {
+    if (_syncingState || !mainInstance)
+      return;
+    mainInstance.animeThemesState = serializeState();
     _lastExternalStateJson = JSON.stringify(mainInstance.animeThemesState || {});
     if (mainInstance.saveState)
       mainInstance.saveState();
+    saveAnimeThemesStateTimer.restart();
   }
 
   function maybeAdoptExternalState() {
@@ -429,9 +436,43 @@ Item {
     statusMessage = String(state.statusMessage || (animeResults.length > 0 ? (animeResults.length + " anime cached") : "Search AnimeThemes for OP/ED videos"));
     playerStatusMessage = String(state.playerStatusMessage || "");
     lastPlayedThemeId = String(state.lastPlayedThemeId || "");
+    animeListScrollY = Number(state.animeListScrollY || 0);
     animeRightTab = Math.max(0, Math.min(2, parseInt(state.animeRightTab, 10) || 0));
     _syncingState = false;
     refreshFilteredResults(true);
+    Qt.callLater(function() { root.restoreAnimeListPosition(); });
+  }
+
+  function loadAnimeThemesStateCache() {
+    if (!animeThemesStateFile) {
+      maybeAdoptExternalState();
+      return;
+    }
+    var content = String(animeThemesStateFile.text() || "").trim();
+    if (content === "") {
+      maybeAdoptExternalState();
+      return;
+    }
+    try {
+      var parsed = JSON.parse(content);
+      if (parsed && typeof parsed === "object")
+        applyPersistedState(parsed);
+    } catch (error) {
+      console.log("[AnimeThemes] Failed to parse state cache:", error);
+      maybeAdoptExternalState();
+    }
+  }
+
+  function saveAnimeThemesStateCache() {
+    if (!animeThemesStateCachePath)
+      return;
+    try {
+      if (cacheDir)
+        Quickshell.execDetached(["mkdir", "-p", cacheDir]);
+      animeThemesStateFile.setText(JSON.stringify(serializeState(), null, 2));
+    } catch (error) {
+      console.log("[AnimeThemes] Failed to save state cache:", error);
+    }
   }
 
   function search() {
@@ -524,6 +565,12 @@ Item {
 
   onAnimeResultsChanged: refreshFilteredResults(false)
   onSelectedAnimeIdChanged: updateSelectedAnime()
+  onAnimeListScrollYChanged: saveAnimeThemesStateTimer.restart()
+  onAnimeRightTabChanged: {
+    if (animeRightTabBar && animeRightTabBar.currentIndex !== animeRightTab)
+      animeRightTabBar.currentIndex = animeRightTab;
+  }
+
   onFilterThemeTypeChanged: {
     if (themeFilterCombo) {
       var idx = ["all", "opening", "ending", "both"].indexOf(filterThemeType);
@@ -559,12 +606,33 @@ Item {
   }
 
   Component.onCompleted: root.maybeAdoptExternalState()
+  Component.onDestruction: {
+    root.saveAnimeThemesStateCache();
+  }
 
   Timer {
     interval: 250
     repeat: true
     running: true
     onTriggered: root.maybeAdoptExternalState()
+  }
+
+  Timer {
+    id: saveAnimeThemesStateTimer
+    interval: 250
+    repeat: false
+    onTriggered: root.saveAnimeThemesStateCache()
+  }
+
+  FileView {
+    id: animeThemesStateFile
+    path: root.animeThemesStateCachePath
+    watchChanges: false
+
+    onLoaded: root.loadAnimeThemesStateCache()
+    onLoadFailed: function(_error) {
+      root.maybeAdoptExternalState();
+    }
   }
 
   AnimeThemesService {
